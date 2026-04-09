@@ -205,24 +205,6 @@
     }
   }
 
-  function protectDefineProperty() {
-    const originalDefineProperty = Object.defineProperty;
-
-    Object.defineProperty = function(target, property, descriptor) {
-      if (property === 'isProd') {
-        log('强制将 isProd 锁定为 false');
-        descriptor = {
-          configurable: descriptor?.configurable ?? false,
-          enumerable: descriptor?.enumerable ?? true,
-          writable: false,
-          value: false,
-        };
-      }
-
-      return originalDefineProperty.call(Object, target, property, descriptor);
-    };
-  }
-
   function installCaptureGuards() {
     const releaseEvent = (event) => {
       if (!shouldReleaseEvent(event)) return;
@@ -524,7 +506,6 @@
   }
 
   function installGuards() {
-    protectDefineProperty();
     installCaptureGuards();
     installListenerGuard();
     installInlineHandlerGuards();

@@ -4,7 +4,7 @@
 
 ## 🎯 功能特点
 
-- **统一解封模式**：不再依赖单一的 `isProd` / timer 特征，而是在页面主世界尽早放开常见限制入口
+- **统一解封模式**：在页面主世界尽早放开常见限制入口
 - **恢复常用操作**：优先放行 `F12`、`Ctrl+Shift+I/J/C`、`Ctrl+U`、右键菜单、复制粘贴、文本选择、拖拽开始
 - **阻断常见封锁实现**：拦截可疑的 `disable-devtool` 脚本注入、事件监听器、动态代码构造和定时器检测
 - **站点级配置**：默认关闭，仅对手动启用的网站生效
@@ -15,6 +15,7 @@
 ### 开发者模式安装
 
 1. 下载或克隆此仓库到本地
+
 ```bash
 git clone https://github.com/jiayx/anti-disable-devtool.git
 ```
@@ -40,11 +41,11 @@ git clone https://github.com/jiayx/anti-disable-devtool.git
 ## 🔧 工作原理
 
 ### 统一解封策略
+
 扩展在 `document_start` 注入到页面主世界，尽量早于业务脚本建立一层通用保护：
 
 - 捕获并放行常见的开发者工具快捷键和右键/复制类事件
 - 拦截带有 `disable-devtool` 特征的脚本节点、事件监听器、动态 `Function` 构造和定时器
-- 固定 `isProd = false`
 - 稳定 `outerWidth/outerHeight`，降低基于窗口尺寸差值的检测命中率
 - 预先接管 `window.DisableDevtool`
 
@@ -68,11 +69,13 @@ anti-disable-devtool/
 ## 🛠️ 技术细节
 
 ### 消息通信流程
+
 1. **popup.js** → **content.js**：通过 Chrome 扩展 API 发送消息
 2. **content.js** → **injector.js**：通过 `window.postMessage` 转发消息
 3. 配置保存在网站的 `localStorage` 中，键名为 `antiDisableDevtoolConfig`
 
 ### 脚本执行时机
+
 - **content.js**：在 `document_start` 时注入到隔离环境
 - **injector.js**：在 `document_start` 时注入到页面主环境（MAIN world）
 
@@ -89,6 +92,7 @@ anti-disable-devtool/
 欢迎提交 Issue 和 Pull Request！
 
 如果您发现了新的检测方式或有改进建议，请：
+
 1. Fork 本仓库
 2. 创建您的特性分支 (`git checkout -b feature/AmazingFeature`)
 3. 提交您的更改 (`git commit -m 'Add some AmazingFeature'`)
@@ -102,7 +106,6 @@ MIT License
 ## 🔗 相关链接
 
 - [disable-devtool](https://github.com/theajack/disable-devtool) - 本扩展所对抗的库
-- [Chrome Extension Documentation](https://developer.chrome.com/docs/extensions/) - Chrome 扩展开发文档
 
 ## 📮 联系方式
 
