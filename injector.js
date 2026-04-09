@@ -1,334 +1,583 @@
-// 该脚本在页面最早期执行，通过劫持 isProd 属性 或者 定时器 API 来禁用 disable-devtool 的功能
+// 该脚本在页面主世界最早期执行，优先解除常见的 devtool/右键/复制等限制。
 
 (function() {
   'use strict';
 
-  log('正在初始化...');
+  const CONFIG_KEY = 'antiDisableDevtoolConfig';
+  const DEBUG_KEY = 'antiDisableDevtoolDebug';
+  const BLOCKED_TIMER_BASE = 1000000000;
+  const INLINE_HANDLER_PROTOS = [
+    window,
+    Window.prototype,
+    Document.prototype,
+    Element.prototype,
+    HTMLElement.prototype,
+  ];
+  const INLINE_HANDLER_NAMES = [
+    'oncontextmenu',
+    'onselectstart',
+    'ondragstart',
+    'oncopy',
+    'oncut',
+    'onpaste',
+    'onkeydown',
+    'onkeyup',
+    'onkeypress',
+  ];
+  const UNBLOCKED_EVENT_TYPES = new Set([
+    'contextmenu',
+    'selectstart',
+    'dragstart',
+    'copy',
+    'cut',
+    'paste',
+  ]);
+  const DEVTOOL_KEY_PATTERNS = [
+    (event) => event.key === 'F12' || event.code === 'F12' || event.keyCode === 123,
+    (event) => event.ctrlKey && event.shiftKey && ['I', 'J', 'C'].includes(normalizeKey(event)),
+    (event) => event.metaKey && event.altKey && ['I', 'J', 'C'].includes(normalizeKey(event)),
+    (event) => event.metaKey && event.shiftKey && normalizeKey(event) === 'C',
+    (event) => (event.ctrlKey || event.metaKey) && normalizeKey(event) === 'U',
+    (event) => event.ctrlKey && normalizeKey(event) === 'S',
+  ];
+  const SCRIPT_KEYWORDS = [
+    'disable-devtool',
+    'disabledevtool',
+    'disable devtool',
+    'DisableDevtool',
+    'ondevtoolopen',
+    'ondevtoolclose',
+  ];
+  const CALLBACK_KEYWORDS = [
+    'disable-devtool',
+    'disabledevtool',
+    'DisableDevtool',
+    'ondevtoolopen',
+    'ondevtoolclose',
+    'devtool',
+    'devtools',
+    'isSuspend',
+    'clearLog',
+    'rewriteHTML',
+    'detector',
+    'eruda',
+    'vconsole',
+    'debugger',
+  ];
+  const RUNTIME_GUARD_KEYWORDS = [
+    'preventDefault',
+    'returnValue=!1',
+    'returnValue = !1',
+    'checkWindowSizeUneven',
+    'outerWidth',
+    'innerWidth',
+  ];
 
   let config = null;
   let initialized = false;
+  let fakeTimerId = BLOCKED_TIMER_BASE;
+  const stats = {
+    blockedScripts: 0,
+    blockedListeners: 0,
+    blockedTimers: 0,
+    releasedEvents: 0,
+    blockedDynamicCode: 0,
+  };
 
-  // 从 localStorage 读取配置
+  function isDebugEnabled() {
+    if (window.__antiDisableDevtoolDebug === undefined) {
+      window.__antiDisableDevtoolDebug = localStorage.getItem(DEBUG_KEY) === 'true';
+    }
+    return window.__antiDisableDevtoolDebug;
+  }
+
+  function log(message, ...args) {
+    if (isDebugEnabled()) {
+      console.log(`[Anti-Disable-DevTool] ${message}`, ...args);
+    }
+  }
+
+  function error(message, ...args) {
+    console.error(`[Anti-Disable-DevTool] ${message}`, ...args);
+  }
+
+  function normalizeKey(event) {
+    return String(event.code || event.key || '').replace(/^Key/, '').toUpperCase();
+  }
+
+  function listenerSource(listener) {
+    if (!listener) return '';
+
+    try {
+      if (typeof listener === 'function') {
+        return Function.prototype.toString.call(listener);
+      }
+      if (typeof listener.handleEvent === 'function') {
+        return Function.prototype.toString.call(listener.handleEvent);
+      }
+    } catch (_err) {}
+
+    return '';
+  }
+
+  function normalizeSourceText(value) {
+    return String(value || '')
+      .replace(/\s+/g, '')
+      .toLowerCase()
+      .replace(/antidisabledevtool/g, '');
+  }
+
+  function sourceContainsKeyword(source, keywords) {
+    const normalized = normalizeSourceText(source);
+    return keywords.some((keyword) => normalized.includes(normalizeSourceText(keyword)));
+  }
+
+  function isDevtoolShortcut(event) {
+    return DEVTOOL_KEY_PATTERNS.some((matcher) => {
+      try {
+        return matcher(event);
+      } catch (_err) {
+        return false;
+      }
+    });
+  }
+
+  function shouldReleaseEvent(event) {
+    if (!event) return false;
+    if (UNBLOCKED_EVENT_TYPES.has(event.type)) return true;
+    if (event.type === 'keydown' || event.type === 'keyup' || event.type === 'keypress') {
+      return isDevtoolShortcut(event);
+    }
+    return false;
+  }
+
+  function isSuspiciousListener(type, listener) {
+    const source = listenerSource(listener);
+    if (!source) return false;
+
+    if (type === 'contextmenu' || type === 'selectstart' || type === 'copy' || type === 'cut' || type === 'paste' || type === 'dragstart') {
+      return source.includes('preventDefault') || sourceContainsKeyword(source, CALLBACK_KEYWORDS);
+    }
+
+    if (type === 'keydown' || type === 'keyup' || type === 'keypress') {
+      return sourceContainsKeyword(source, CALLBACK_KEYWORDS) ||
+        ((sourceContainsKeyword(source, RUNTIME_GUARD_KEYWORDS) || /return\s+!1/.test(source)) &&
+          /(which|keyCode|ctrlKey|shiftKey|metaKey|altKey|preventDefault)/.test(source)) ||
+        /key(Code)?\s*={0,3}\s*123/.test(source) ||
+        /F12/.test(source) ||
+        /(ctrlKey|metaKey).*(shiftKey).*[IJC]/i.test(source) ||
+        /(ctrlKey|metaKey).*[U]/i.test(source);
+    }
+
+    if (type === 'resize') {
+      return sourceContainsKeyword(source, CALLBACK_KEYWORDS) ||
+        sourceContainsKeyword(source, RUNTIME_GUARD_KEYWORDS);
+    }
+
+    return false;
+  }
+
   function loadConfig() {
     try {
-      const configStr = localStorage.getItem('antiDisableDevtoolConfig');
-      log('从 localStorage 加载配置:', configStr);
-      if (configStr) {
-        config = JSON.parse(configStr);
-        log('从 localStorage 加载配置:', config);
-        return config;
-      } else {
-        log('localStorage 中没有配置');
-        return null;
-      }
-    } catch (e) {
-      error('读取配置失败:', e);
+      const raw = localStorage.getItem(CONFIG_KEY);
+      if (!raw) return null;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+
+      return {
+        enabled: parsed.enabled === true,
+        strategy: parsed.strategy || 'unlockAll',
+      };
+    } catch (err) {
+      error('读取配置失败', err);
       return null;
     }
   }
 
-  function saveConfig(config) {
+  function saveConfig(nextConfig) {
     try {
-      localStorage.setItem('antiDisableDevtoolConfig', JSON.stringify(config));
-      log('保存配置到 localStorage', config);
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(nextConfig));
       return true;
-    } catch (e) {
-      error('保存配置失败', e);
+    } catch (err) {
+      error('保存配置失败', err);
       return false;
     }
   }
 
-  // ========== 策略1: 拦截 isProd 属性设置 ==========
-  const interceptIsProd = function () {
-    let interceptCount = 0;
-
-    // 劫持 Object.defineProperty 来拦截 isProd 属性
+  function protectDefineProperty() {
     const originalDefineProperty = Object.defineProperty;
-    Object.defineProperty = function(obj, prop, descriptor) {
-      // 拦截 isProd 属性设置
-      if (prop === 'isProd') {
-        interceptCount++;
-        log(`拦截 isProd 属性 #${interceptCount}，强制设为 false`);
 
-        // 修改描述符，确保返回 false
-        if (descriptor.hasOwnProperty('value')) {
-          descriptor.value = false;
-          descriptor.writable = false;
-        } else if (descriptor.hasOwnProperty('get')) {
-          descriptor.get = function() {
-            log('isProd getter 被调用，返回 false');
-            return false;
-          };
-        } else {
-          // 如果没有 value 或 get，创建一个新的
-          descriptor = {
-            value: false,
-            writable: false,
-            configurable: false
-          };
-        }
+    Object.defineProperty = function(target, property, descriptor) {
+      if (property === 'isProd') {
+        log('强制将 isProd 锁定为 false');
+        descriptor = {
+          configurable: descriptor?.configurable ?? false,
+          enumerable: descriptor?.enumerable ?? true,
+          writable: false,
+          value: false,
+        };
       }
 
-      return originalDefineProperty.call(this, obj, prop, descriptor);
+      return originalDefineProperty.call(Object, target, property, descriptor);
+    };
+  }
+
+  function installCaptureGuards() {
+    const releaseEvent = (event) => {
+      if (!shouldReleaseEvent(event)) return;
+
+      stats.releasedEvents += 1;
+      event.stopImmediatePropagation();
+      log(`已放行事件: ${event.type}`);
     };
 
-    log('isProd 拦截器已激活 🔓');
-  };
+    const eventTypes = [
+      'keydown',
+      'keyup',
+      'keypress',
+      'contextmenu',
+      'selectstart',
+      'copy',
+      'cut',
+      'paste',
+      'dragstart',
+    ];
 
+    eventTypes.forEach((type) => {
+      window.addEventListener(type, releaseEvent, true);
+      document.addEventListener(type, releaseEvent, true);
+    });
+  }
 
-  // ========== 策略2: 定时器劫持 ==========
-  const interceptTimers = function () {
-    // 保存原始的定时器函数
+  function installListenerGuard() {
+    const originalAddEventListener = EventTarget.prototype.addEventListener;
+
+    EventTarget.prototype.addEventListener = function(type, listener, options) {
+      if (isSuspiciousListener(type, listener)) {
+        stats.blockedListeners += 1;
+        log(`拦截监听器: ${type}`, listenerSource(listener));
+        return;
+      }
+
+      return originalAddEventListener.call(this, type, listener, options);
+    };
+  }
+
+  function installInlineHandlerGuards() {
+    INLINE_HANDLER_PROTOS.forEach((target) => {
+      if (!target) return;
+
+      INLINE_HANDLER_NAMES.forEach((property) => {
+        const descriptor = Object.getOwnPropertyDescriptor(target, property);
+        if (descriptor && descriptor.configurable === false) return;
+
+        const storageKey = Symbol(`anti-disable-devtool:${property}`);
+        Object.defineProperty(target, property, {
+          configurable: true,
+          enumerable: descriptor?.enumerable ?? false,
+          get() {
+            return this[storageKey] || null;
+          },
+          set(value) {
+            const type = property.slice(2);
+            if (typeof value === 'function' && isSuspiciousListener(type, value)) {
+              stats.blockedListeners += 1;
+              this[storageKey] = null;
+              log(`拦截内联处理器: ${property}`);
+              return;
+            }
+            this[storageKey] = value;
+          },
+        });
+      });
+    });
+  }
+
+  function shouldBlockDynamicCode(source) {
+    if (!source) return false;
+    return sourceContainsKeyword(source, CALLBACK_KEYWORDS);
+  }
+
+  function installDynamicCodeGuard() {
+    const OriginalFunction = window.Function;
+
+    window.Function = new Proxy(OriginalFunction, {
+      apply(target, thisArg, args) {
+        if (args.length && shouldBlockDynamicCode(args[args.length - 1])) {
+          stats.blockedDynamicCode += 1;
+          log('拦截可疑 Function 调用');
+          return function() {};
+        }
+
+        return Reflect.apply(target, thisArg, args);
+      },
+      construct(target, args, newTarget) {
+        if (args.length && shouldBlockDynamicCode(args[args.length - 1])) {
+          stats.blockedDynamicCode += 1;
+          log('拦截可疑 Function 构造');
+          return function() {};
+        }
+
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+  }
+
+  function installTimerGuard() {
     const originalSetInterval = window.setInterval;
     const originalSetTimeout = window.setTimeout;
-    const originalClearInterval = window.clearInterval;
-    const originalClearTimeout = window.clearTimeout;
 
-    // 存储定时器信息
-    const timerMap = new Map();
-    let blockedCount = 0;
-
-    // 检查函数是否包含 disable-devtool 相关代码
-    const isDisableDevtoolCode = (func) => {
-      if (typeof func !== 'function') return false;
-
-      const funcStr = func.toString();
-
-      // disable-devtool 的特征代码
-      const signatures = [
-        'ondevtoolclose',
-        'isSuspend',
-      ];
-
-      // 检查函数字符串是否包含所有特征
-      return signatures.every(signature => funcStr.includes(signature));
-    };
-
-    // 劫持 setInterval
-    window.setInterval = function(func, delay, ...args) {
-      // 检查是否是 disable-devtool 的定时器
-      if (isDisableDevtoolCode(func)) {
-        blockedCount++;
-        log(`拦截第 ${blockedCount} 个 disable-devtool 定时器 (setInterval)`);
-
-        // 返回一个假的定时器 ID
-        return 999999 + blockedCount;
+    function isBlockedTimerCallback(callback) {
+      if (typeof callback === 'string') {
+        return shouldBlockDynamicCode(callback);
       }
 
-      // 正常的定时器，调用原始函数
-      const realId = originalSetInterval.apply(this, arguments);
-
-      // 记录正常定时器信息
-      timerMap.set(realId, {
-        type: 'interval',
-        func: func,
-        delay: delay
-      });
-
-      return realId;
-    };
-
-    // 劫持 setTimeout
-    window.setTimeout = function(func, delay, ...args) {
-      // 处理字符串形式的代码
-      if (typeof func === 'string' && func.includes('debugger')) {
-        blockedCount++;
-        log(`拦截第 ${blockedCount} 个 debugger 字符串 (setTimeout)`);
-        return 999999 + blockedCount;
-      }
-
-      // 检查是否是 disable-devtool 的定时器
-      if (isDisableDevtoolCode(func)) {
-        blockedCount++;
-        log(`拦截第 ${blockedCount} 个 disable-devtool 定时器 (setTimeout)`);
-        // 返回一个假的定时器 ID
-        return 999999 + blockedCount;
-      }
-
-      // 正常的定时器，调用原始函数
-      const realId = originalSetTimeout.apply(this, arguments);
-
-      // 记录正常定时器信息
-      timerMap.set(realId, {
-        type: 'timeout',
-        func: func,
-        delay: delay
-      });
-
-      return realId;
-    };
-
-    // 劫持 clearInterval
-    window.clearInterval = function(id) {
-      // 如果是假 ID，直接返回
-      if (id > 999999) return;
-
-      // 清除记录
-      timerMap.delete(id);
-      // 调用原始函数
-      return originalClearInterval.apply(this, arguments);
-    };
-
-    // 劫持 clearTimeout
-    window.clearTimeout = function(id) {
-      // 如果是假 ID，直接返回
-      if (id > 999999) return;
-
-      // 清除记录
-      timerMap.delete(id);
-      // 调用原始函数
-      return originalClearTimeout.apply(this, arguments);
-    };
-
-    // 清理已知的 disable-devtool 定时器
-    const cleanupSuspiciousTimers = () => {
-      let cleaned = 0;
-
-      // 遍历记录的定时器
-      timerMap.forEach((info, id) => {
-        if (isDisableDevtoolCode(info.func)) {
-          console.log('[Anti-Disable-DevTool] 清理可疑定时器', id);
-          if (info.type === 'interval') {
-            originalClearInterval(id);
-          } else {
-            originalClearTimeout(id);
-          }
-          timerMap.delete(id);
-          cleaned++;
-        }
-      });
-
-      console.log(`[Anti-Disable-DevTool] 清理了 ${cleaned} 个可疑定时器`);
-    };
-
-    // 暴力清理：清理所有最近创建的定时器（仅在紧急情况使用）
-    const bruteForceCleanup = () => {
-      console.log('[Anti-Disable-DevTool] 执行紧急清理（清理前100个定时器）...');
-      for (let i = 1; i <= 100; i++) {
-        try {
-          originalClearInterval(i);
-          originalClearTimeout(i);
-        } catch (e) {}
-      }
-    };
-
-    // 提供手动清理功能（可在控制台调用）
-    window.__antiDisableDevtool = {
-      // 清理可疑定时器
-      cleanup: cleanupSuspiciousTimers,
-      // 紧急清理（暴力清理前100个）
-      bruteForce: bruteForceCleanup,
-      // 显示所有定时器
-      showTimers: () => {
-        console.table(Array.from(timerMap.entries()).map(([id, info]) => ({
-          id,
-          type: info.type,
-          delay: info.delay,
-          suspicious: isDisableDevtoolCode(info.func) ? '⚠️ 可疑' : '✅ 正常'
-        })));
-      },
-      // 获取统计信息
-      getStats: () => {
-        const suspicious = Array.from(timerMap.values()).filter(info => isDisableDevtoolCode(info.func));
-        const stats = {
-          '已拦截': blockedCount,
-          '正在运行': timerMap.size,
-          '可疑定时器': suspicious.length
-        };
-        console.log('[Anti-Disable-DevTool] 统计信息:');
-        console.table(stats);
-        return stats;
-      }
-    };
-
-    log('定时器拦截器已激活 🔓');
-    log('提示：使用 __antiDisableDevtool.getStats() 查看统计');
-    log('提示：使用 __antiDisableDevtool.showTimers() 查看定时器');
-  };
-
-  // 初始化函数，根据配置启用相应功能
-  function init(cfg) {
-    if (initialized) {
-      log('已经初始化，跳过');
-      return;
+      return shouldBlockDynamicCode(listenerSource(callback));
     }
 
-    config = cfg;
+    function nextFakeTimerId() {
+      fakeTimerId += 1;
+      return fakeTimerId;
+    }
 
-    // 如果未启用保护，直接返回
+    window.setInterval = function(callback, delay, ...args) {
+      if (isBlockedTimerCallback(callback)) {
+        stats.blockedTimers += 1;
+        log('拦截可疑 setInterval');
+        return nextFakeTimerId();
+      }
+
+      return originalSetInterval.call(this, callback, delay, ...args);
+    };
+
+    window.setTimeout = function(callback, delay, ...args) {
+      if (isBlockedTimerCallback(callback)) {
+        stats.blockedTimers += 1;
+        log('拦截可疑 setTimeout');
+        return nextFakeTimerId();
+      }
+
+      return originalSetTimeout.call(this, callback, delay, ...args);
+    };
+  }
+
+  function installWindowSizeGuard() {
+    const baselineOuterWidth = window.outerWidth - window.innerWidth;
+    const baselineOuterHeight = window.outerHeight - window.innerHeight;
+
+    function overrideGetter(target, property, getter) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, property);
+      if (descriptor && descriptor.configurable === false) return;
+
+      Object.defineProperty(target, property, {
+        configurable: true,
+        enumerable: descriptor?.enumerable ?? true,
+        get: getter,
+      });
+    }
+
+    overrideGetter(window, 'outerWidth', () => window.innerWidth + baselineOuterWidth);
+    overrideGetter(window, 'outerHeight', () => window.innerHeight + baselineOuterHeight);
+  }
+
+  function sanitizeDisableDevtoolExport(value) {
+    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
+      return createDisableDevtoolStub();
+    }
+
+    const target = value;
+    const noop = () => false;
+    const patches = {
+      isSuspend: false,
+      isRunning: false,
+      isDevToolOpened: false,
+      ondevtoolopen: null,
+      ondevtoolclose: null,
+      stop: noop,
+      toggle: noop,
+      clear: noop,
+      isOpen: noop,
+      isDevToolOpen: noop,
+    };
+
+    Object.keys(patches).forEach((key) => {
+      try {
+        target[key] = patches[key];
+      } catch (_err) {}
+    });
+
+    return target;
+  }
+
+  function createDisableDevtoolStub() {
+    const stub = function() {
+      return stub;
+    };
+
+    return sanitizeDisableDevtoolExport(stub);
+  }
+
+  function installDisableDevtoolStub() {
+    let currentValue = createDisableDevtoolStub();
+
+    Object.defineProperty(window, 'DisableDevtool', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return currentValue;
+      },
+      set(value) {
+        currentValue = sanitizeDisableDevtoolExport(value);
+        log('已接管 window.DisableDevtool');
+      },
+    });
+  }
+
+  function isSuspiciousScript(node) {
+    if (!(node instanceof HTMLScriptElement)) return false;
+
+    const src = node.src || '';
+    const text = node.textContent || '';
+    return sourceContainsKeyword(src, SCRIPT_KEYWORDS) || sourceContainsKeyword(text, SCRIPT_KEYWORDS);
+  }
+
+  function neutralizeScript(node) {
+    if (!isSuspiciousScript(node) || node.__antiDisableDevtoolBlocked) {
+      return node;
+    }
+
+    node.__antiDisableDevtoolBlocked = true;
+    stats.blockedScripts += 1;
+    log('拦截可疑脚本', node.src || '[inline]');
+
+    try {
+      const replacement = document.createElement('script');
+      replacement.type = 'javascript/blocked';
+      replacement.textContent = '';
+      replacement.__antiDisableDevtoolBlocked = true;
+      return replacement;
+    } catch (_err) {
+      return document.createComment('anti-disable-devtool blocked script');
+    }
+  }
+
+  function installScriptGuard() {
+    const originalAppendChild = Node.prototype.appendChild;
+    const originalInsertBefore = Node.prototype.insertBefore;
+    const originalReplaceChild = Node.prototype.replaceChild;
+
+    Node.prototype.appendChild = function(node) {
+      return originalAppendChild.call(this, neutralizeScript(node));
+    };
+
+    Node.prototype.insertBefore = function(node, referenceNode) {
+      return originalInsertBefore.call(this, neutralizeScript(node), referenceNode);
+    };
+
+    Node.prototype.replaceChild = function(newChild, oldChild) {
+      return originalReplaceChild.call(this, neutralizeScript(newChild), oldChild);
+    };
+
+    const observer = new MutationObserver((mutations) => {
+      mutations.forEach((mutation) => {
+        mutation.addedNodes.forEach((node) => {
+          if (node instanceof HTMLScriptElement) {
+            neutralizeScript(node);
+            return;
+          }
+
+          if (node instanceof Element) {
+            node.querySelectorAll('script').forEach(neutralizeScript);
+          }
+        });
+      });
+    });
+
+    const startObserve = () => {
+      if (!document.documentElement) {
+        window.setTimeout(startObserve, 0);
+        return;
+      }
+
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+      });
+      document.querySelectorAll('script').forEach(neutralizeScript);
+    };
+
+    startObserve();
+  }
+
+  function exposeHelpers() {
+    window.__antiDisableDevtool = {
+      getStats() {
+        const snapshot = { ...stats };
+        console.table(snapshot);
+        return snapshot;
+      },
+      releaseAll() {
+        return 'Anti Disable DevTool guards are active';
+      },
+    };
+  }
+
+  function installGuards() {
+    protectDefineProperty();
+    installCaptureGuards();
+    installListenerGuard();
+    installInlineHandlerGuards();
+    installDynamicCodeGuard();
+    installTimerGuard();
+    installWindowSizeGuard();
+    installDisableDevtoolStub();
+    installScriptGuard();
+    exposeHelpers();
+  }
+
+  function init(nextConfig) {
+    if (initialized) return;
+
+    config = nextConfig;
     if (!config.enabled) {
       log('当前网站未启用保护');
       return;
     }
 
-    log(`保护已启用，策略: ${config.strategy}`);
-
-    // 根据配置的策略启用相应功能
-    switch (config.strategy) {
-      case 'isProd':
-        interceptIsProd();
-        break;
-      case 'timer':
-        interceptTimers();
-        break;
-      case 'both':
-        interceptIsProd();
-        interceptTimers();
-        break;
-      default:
-        interceptIsProd(); // 默认使用 isProd
-    }
-
+    installGuards();
     initialized = true;
+    log(`统一解封模式已启用: ${config.strategy}`);
   }
 
-  function log(msg, ...args) {
-    if (window.__antiDisableDevtoolDebug === undefined) {
-      window.__antiDisableDevtoolDebug = localStorage.getItem('antiDisableDevtoolDebug') === 'true';
-    }
-    if (window.__antiDisableDevtoolDebug) {
-      console.log(`[Anti-Disable-DevTool] ${msg}`, ...args);
-    }
-  }
-
-  function error(msg, ...args) {
-    console.error(`[Anti-Disable-DevTool] ${msg}`, ...args);
-  }
-
-  // 主初始化逻辑
   function main() {
-    // 尝试从 localStorage 加载配置
-    const cfg = loadConfig();
-
-    if (cfg) {
-      // 如果有配置，使用配置初始化
-      init(cfg);
-    } else {
-      // 如果没有配置，默认不启用保护
+    const currentConfig = loadConfig();
+    if (!currentConfig) {
       log('没有找到配置，默认不启用保护');
-      log('请通过扩展弹窗为该网站启用保护');
+      return;
     }
+
+    init(currentConfig);
   }
 
-  window.addEventListener('message', (e) => {
-    const d = e.data;
-    if (e.source !== window || d?.__from !== 'ext') return;
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== window || data?.__from !== 'ext') return;
 
-    log('injector 收到消息', e.data);
-
-    switch (d.action) {
+    switch (data.action) {
       case 'saveConfig':
-        saveConfig(d.payload);
-        window.postMessage({ __from: 'page', action: 'ack', __replyTo: d.__reqId }, '*');
+        saveConfig(data.payload);
+        window.postMessage({ __from: 'page', action: 'ack', __replyTo: data.__reqId, payload: true }, '*');
         break;
-      case 'getConfig':
-        const cfg = loadConfig();
-        window.postMessage({ __from: 'page', action: 'ack', __replyTo: d.__reqId, payload: cfg }, '*');
+      case 'getConfig': {
+        const currentConfig = loadConfig();
+        window.postMessage({ __from: 'page', action: 'ack', __replyTo: data.__reqId, payload: currentConfig }, '*');
+        break;
+      }
+      default:
         break;
     }
   });
 
-  // 立即执行主初始化
   main();
-
 })();

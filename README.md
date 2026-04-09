@@ -4,17 +4,11 @@
 
 ## 🎯 功能特点
 
-- **多种拦截策略**：提供多种策略来绕过 disable-devtool 的检测
-  - **isProd 拦截**：通过劫持 `isProd` 属性来禁用检测（适用于特定网站）
-  - **定时器劫持**：拦截包含 disable-devtool 特征代码的定时器
-  - **双重保护**：同时启用两种策略，提供最强保护
-
-- **灵活配置**：可以针对每个网站单独配置是否启用保护和选择保护策略
-
-- **调试工具**：在控制台提供了调试工具，可以查看和管理定时器
-  - `__antiDisableDevtool.getStats()` - 查看拦截统计
-  - `__antiDisableDevtool.showTimers()` - 显示所有定时器
-  - `__antiDisableDevtool.cleanup()` - 清理可疑定时器
+- **统一解封模式**：不再依赖单一的 `isProd` / timer 特征，而是在页面主世界尽早放开常见限制入口
+- **恢复常用操作**：优先放行 `F12`、`Ctrl+Shift+I/J/C`、`Ctrl+U`、右键菜单、复制粘贴、文本选择、拖拽开始
+- **阻断常见封锁实现**：拦截可疑的 `disable-devtool` 脚本注入、事件监听器、动态代码构造和定时器检测
+- **站点级配置**：默认关闭，仅对手动启用的网站生效
+- **调试统计**：控制台提供 `__antiDisableDevtool.getStats()` 查看拦截统计
 
 ## 📦 安装方法
 
@@ -40,26 +34,19 @@ git clone https://github.com/jiayx/anti-disable-devtool.git
 2. **在弹出窗口中**：
    - 查看当前网站信息
    - 使用开关启用/禁用保护
-   - 选择合适的拦截策略
 
-3. **选择策略**：
-   - **isProd 拦截**：适用于使用 isProd 属性的网站（如家乐联）
-   - **定时器劫持**：适用于大多数网站，拦截检测定时器
-   - **双重保护**：同时启用两种策略
-
-4. **应用设置后**，页面会自动刷新以应用新的配置
+3. **应用设置后**，页面会自动刷新以应用新的配置
 
 ## 🔧 工作原理
 
-### isProd 拦截策略
-通过劫持 `Object.defineProperty`，拦截对 `isProd` 属性的赋值，将其固定为 `false`。这样网站会认为当前环境不是生产环境，从而跳过初始化 disable-devtool 的逻辑。
+### 统一解封策略
+扩展在 `document_start` 注入到页面主世界，尽量早于业务脚本建立一层通用保护：
 
-### 定时器劫持策略
-通过重写 `setInterval` 和 `setTimeout` 方法，检测并拦截包含 disable-devtool 特征代码的定时器，阻止其执行检测逻辑。
-
-特征检测包括：
-- `ondevtoolclose`
-- `isSuspend`
+- 捕获并放行常见的开发者工具快捷键和右键/复制类事件
+- 拦截带有 `disable-devtool` 特征的脚本节点、事件监听器、动态 `Function` 构造和定时器
+- 固定 `isProd = false`
+- 稳定 `outerWidth/outerHeight`，降低基于窗口尺寸差值的检测命中率
+- 预先接管 `window.DisableDevtool`
 
 ## 📁 项目结构
 

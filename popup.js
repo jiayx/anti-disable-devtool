@@ -35,7 +35,7 @@ async function getCurrentConfig() {
 
   return {
     enabled: false,
-    strategy: 'isProd',
+    strategy: 'unlockAll',
   };
 }
 
@@ -117,11 +117,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     updateStatusDisplay(config.enabled);
 
-    // 设置当前策略选中状态
-    const strategyRadio = document.getElementById(`strategy-${config.strategy}`);
-    if (strategyRadio) {
-      strategyRadio.checked = true;
-    }
   } catch (e) {
     console.error('Error during initialization:', e);
     // 在发生错误时显示错误状态
@@ -140,7 +135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 保存配置到网站的 localStorage
       const siteConfig = {
         enabled: enabled,
-        strategy: config.strategy || 'isProd',
+        strategy: 'unlockAll',
       };
 
       const configSaved = await saveConfigToSite(siteConfig);
@@ -163,36 +158,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // 监听策略选择变化
-  const strategyRadios = document.querySelectorAll('input[name="strategy"]');
-  strategyRadios.forEach(radio => {
-    radio.addEventListener('change', async (e) => {
-      const strategy = e.target.value;
-
-      try {
-        const config = await getCurrentConfig();
-
-        // 保存配置到网站的 localStorage
-        const siteConfig = {
-          enabled: config.enabled,
-          strategy: strategy,
-        };
-
-        const configSaved = await saveConfigToSite(siteConfig);
-        if (!configSaved) {
-          console.error('Failed to save config to site');
-        }
-
-        // 如果当前网站已启用保护，刷新页面以应用新策略
-        if (config.enabled && chrome.tabs) {
-          const tabId = await getActiveTabId();
-          chrome.tabs.reload(tabId);
-        }
-      } catch (e) {
-        console.error('Error handling strategy change:', e);
-      }
-    });
-  });
 });
 
 // 点击链接时打开新标签

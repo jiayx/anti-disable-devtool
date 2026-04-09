@@ -141,52 +141,10 @@
       opacity: 0.9;
     }
 
-    .strategy-options {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .radio-option {
-      display: flex;
-      align-items: flex-start;
-      cursor: pointer;
-      padding: 10px;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.05);
-      transition: background 0.3s;
-    }
-
-    .radio-option:hover {
-      background: rgba(255, 255, 255, 0.1);
-    }
-
-    .radio-option input[type="radio"] {
-      margin-right: 10px;
-      margin-top: 2px;
-      cursor: pointer;
-    }
-
-    .radio-label {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-    }
-
-    .radio-title {
-      font-size: 13px;
-      font-weight: 500;
-      margin-bottom: 3px;
-    }
-
-    .radio-desc {
+    .strategy-desc {
       font-size: 11px;
-      opacity: 0.7;
-      line-height: 1.3;
-    }
-
-    .radio-option input[type="radio"]:checked + .radio-label .radio-title {
-      color: #4ade80;
+      opacity: 0.85;
+      line-height: 1.5;
     }
   </style>
 </head>
@@ -211,34 +169,14 @@
     </div>
 
     <div class="strategy-container">
-      <div class="strategy-title">🎯 选择策略</div>
-      <div class="strategy-options">
-        <label class="radio-option">
-          <input type="radio" name="strategy" value="isProd" id="strategy-isProd" checked>
-          <span class="radio-label">
-            <span class="radio-title">isProd 拦截</span>
-            <span class="radio-desc">适用于家乐联，高效轻量</span>
-          </span>
-        </label>
-        <label class="radio-option">
-          <input type="radio" name="strategy" value="timer" id="strategy-timer">
-          <span class="radio-label">
-            <span class="radio-title">定时器劫持</span>
-            <span class="radio-desc">适用于于大多数网站，提供 timer 调试工具</span>
-          </span>
-        </label>
-        <label class="radio-option">
-          <input type="radio" name="strategy" value="both" id="strategy-both">
-          <span class="radio-label">
-            <span class="radio-title">双重保护</span>
-            <span class="radio-desc">同时启用两种策略</span>
-          </span>
-        </label>
+      <div class="strategy-title">🎯 当前模式</div>
+      <div class="strategy-desc">
+        统一解封模式默认开启以下保护：放行 F12 / Ctrl+Shift+I / Ctrl+U、恢复右键、恢复复制粘贴与文本选择、阻断常见 disable-devtool 脚本注入与可疑定时器。
       </div>
     </div>
 
     <div class="footer">
-      <div>v1.0.0</div>
+      <div>v1.1.0</div>
       <div style="margin-top: 5px;">
         什么是 <a href="https://github.com/theajack/disable-devtool" target="_blank">disable-devtool</a> ？
       </div>
