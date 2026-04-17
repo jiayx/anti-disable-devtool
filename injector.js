@@ -1,4 +1,4 @@
-// 该脚本在页面主世界最早期执行，优先解除常见的 devtool/右键/复制等限制。
+// 该脚本在页面主世界最早期执行，仅针对 DisableDevtool 及其明确特征进行限制。
 
 (function() {
   'use strict';
@@ -24,21 +24,12 @@
     'onkeyup',
     'onkeypress',
   ];
-  const UNBLOCKED_EVENT_TYPES = new Set([
-    'contextmenu',
-    'selectstart',
-    'dragstart',
-    'copy',
-    'cut',
-    'paste',
-  ]);
   const DEVTOOL_KEY_PATTERNS = [
     (event) => event.key === 'F12' || event.code === 'F12' || event.keyCode === 123,
     (event) => event.ctrlKey && event.shiftKey && ['I', 'J', 'C'].includes(normalizeKey(event)),
     (event) => event.metaKey && event.altKey && ['I', 'J', 'C'].includes(normalizeKey(event)),
     (event) => event.metaKey && event.shiftKey && normalizeKey(event) === 'C',
     (event) => (event.ctrlKey || event.metaKey) && normalizeKey(event) === 'U',
-    (event) => event.ctrlKey && normalizeKey(event) === 'S',
   ];
   const SCRIPT_KEYWORDS = [
     'disable-devtool',
@@ -54,23 +45,11 @@
     'DisableDevtool',
     'ondevtoolopen',
     'ondevtoolclose',
-    'devtool',
-    'devtools',
     'isSuspend',
-    'clearLog',
-    'rewriteHTML',
-    'detector',
-    'eruda',
-    'vconsole',
-    'debugger',
-  ];
-  const RUNTIME_GUARD_KEYWORDS = [
-    'preventDefault',
-    'returnValue=!1',
-    'returnValue = !1',
-    'checkWindowSizeUneven',
-    'outerWidth',
-    'innerWidth',
+    'isRunning',
+    'isDevToolOpened',
+    'isOpen',
+    'isDevToolOpen',
   ];
 
   let config = null;
@@ -144,7 +123,6 @@
 
   function shouldReleaseEvent(event) {
     if (!event) return false;
-    if (UNBLOCKED_EVENT_TYPES.has(event.type)) return true;
     if (event.type === 'keydown' || event.type === 'keyup' || event.type === 'keypress') {
       return isDevtoolShortcut(event);
     }
@@ -156,22 +134,11 @@
     if (!source) return false;
 
     if (type === 'contextmenu' || type === 'selectstart' || type === 'copy' || type === 'cut' || type === 'paste' || type === 'dragstart') {
-      return source.includes('preventDefault') || sourceContainsKeyword(source, CALLBACK_KEYWORDS);
+      return sourceContainsKeyword(source, CALLBACK_KEYWORDS);
     }
 
     if (type === 'keydown' || type === 'keyup' || type === 'keypress') {
-      return sourceContainsKeyword(source, CALLBACK_KEYWORDS) ||
-        ((sourceContainsKeyword(source, RUNTIME_GUARD_KEYWORDS) || /return\s+!1/.test(source)) &&
-          /(which|keyCode|ctrlKey|shiftKey|metaKey|altKey|preventDefault)/.test(source)) ||
-        /key(Code)?\s*={0,3}\s*123/.test(source) ||
-        /F12/.test(source) ||
-        /(ctrlKey|metaKey).*(shiftKey).*[IJC]/i.test(source) ||
-        /(ctrlKey|metaKey).*[U]/i.test(source);
-    }
-
-    if (type === 'resize') {
-      return sourceContainsKeyword(source, CALLBACK_KEYWORDS) ||
-        sourceContainsKeyword(source, RUNTIME_GUARD_KEYWORDS);
+      return sourceContainsKeyword(source, CALLBACK_KEYWORDS);
     }
 
     return false;
@@ -218,12 +185,6 @@
       'keydown',
       'keyup',
       'keypress',
-      'contextmenu',
-      'selectstart',
-      'copy',
-      'cut',
-      'paste',
-      'dragstart',
     ];
 
     eventTypes.forEach((type) => {
@@ -342,25 +303,6 @@
 
       return originalSetTimeout.call(this, callback, delay, ...args);
     };
-  }
-
-  function installWindowSizeGuard() {
-    const baselineOuterWidth = window.outerWidth - window.innerWidth;
-    const baselineOuterHeight = window.outerHeight - window.innerHeight;
-
-    function overrideGetter(target, property, getter) {
-      const descriptor = Object.getOwnPropertyDescriptor(target, property);
-      if (descriptor && descriptor.configurable === false) return;
-
-      Object.defineProperty(target, property, {
-        configurable: true,
-        enumerable: descriptor?.enumerable ?? true,
-        get: getter,
-      });
-    }
-
-    overrideGetter(window, 'outerWidth', () => window.innerWidth + baselineOuterWidth);
-    overrideGetter(window, 'outerHeight', () => window.innerHeight + baselineOuterHeight);
   }
 
   function sanitizeDisableDevtoolExport(value) {
@@ -511,7 +453,6 @@
     installInlineHandlerGuards();
     installDynamicCodeGuard();
     installTimerGuard();
-    installWindowSizeGuard();
     installDisableDevtoolStub();
     installScriptGuard();
     exposeHelpers();

@@ -4,9 +4,9 @@
 
 ## 🎯 功能特点
 
-- **统一解封模式**：在页面主世界尽早放开常见限制入口
-- **恢复常用操作**：优先放行 `F12`、`Ctrl+Shift+I/J/C`、`Ctrl+U`、右键菜单、复制粘贴、文本选择、拖拽开始
-- **阻断常见封锁实现**：拦截可疑的 `disable-devtool` 脚本注入、事件监听器、动态代码构造和定时器检测
+- **精准限制模式**：在页面主世界尽早限制 `DisableDevtool` 及其明确特征
+- **保留页面原生交互**：仅优先放行 `F12`、`Ctrl+Shift+I/J/C`、`Ctrl+U` 等开发者工具快捷键，避免破坏页面自定义右键菜单和拖拽交互
+- **阻断明确封锁实现**：拦截带有 `disable-devtool` / `DisableDevtool` 特征的脚本、监听器、动态代码构造和定时器
 - **站点级配置**：默认关闭，仅对手动启用的网站生效
 - **调试统计**：控制台提供 `__antiDisableDevtool.getStats()` 查看拦截统计
 
@@ -42,11 +42,10 @@ git clone https://github.com/jiayx/anti-disable-devtool.git
 
 ### 统一解封策略
 
-扩展在 `document_start` 注入到页面主世界，尽量早于业务脚本建立一层通用保护：
+扩展在 `document_start` 注入到页面主世界，尽量早于业务脚本建立一层精确保护：
 
-- 捕获并放行常见的开发者工具快捷键和右键/复制类事件
-- 拦截带有 `disable-devtool` 特征的脚本节点、事件监听器、动态 `Function` 构造和定时器
-- 稳定 `outerWidth/outerHeight`，降低基于窗口尺寸差值的检测命中率
+- 捕获并放行常见的开发者工具快捷键
+- 拦截带有 `disable-devtool` / `DisableDevtool` 明确特征的脚本节点、事件监听器、动态 `Function` 构造和定时器
 - 预先接管 `window.DisableDevtool`
 
 ## 📁 项目结构
@@ -83,7 +82,7 @@ anti-disable-devtool/
 
 1. 本扩展仅用于开发和调试目的，请勿用于绕过网站的合法安全措施
 
-2. 某些网站可能有其他方式检测开发者工具，本扩展主要针对 disable-devtool 库
+2. 某些网站可能有其他方式检测开发者工具，本扩展当前只针对 DisableDevtool 及其明确变体
 
 3. 使用本扩展可能会影响某些网站的正常功能，如遇问题可以临时禁用
 
