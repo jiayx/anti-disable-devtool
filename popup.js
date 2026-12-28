@@ -1,167 +1,123 @@
+const $ = id => document.getElementById(id);
+const toggle = $('enable-protection');
+const refresh = $('refresh');
+const reload = $('reload');
 
-// popup.js - 扩展弹出窗口的控制逻辑
 
-function isHttpUrl(url) {
-  return url.startsWith('http://') || url.startsWith('https://');
-}
+$('version').textContent = 'v' + chrome.runtime.getManifest().version;
 
-// 获取当前标签页的域名
-async function getCurrentUrl() {
-  try {
-    const tab = await getActiveTab();
-    if (!tab) {
-      return null;
-    }
-    if (!isHttpUrl(tab.url)) {
-      return tab.url;
-    }
-    const url = new URL(tab.url);
-    return url.origin;
-  } catch (e) {
-    console.error('Error in getCurrentDomain:', e);
-    return null;
+const mac = navigator.userAgentData.platform === 'macOS';
+for (const row of document.querySelectorAll('[data-keys]')) {
+  for (const key of (mac ? row.dataset.mac : row.dataset.keys).split(' ')) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = key;
+    row.append(kbd);
   }
 }
 
-// 获取当前网站的配置
-async function getCurrentConfig() {
-  const response = await sendMessage({
-    target: 'page',
-    action: 'getConfig',
-  });
-  if (response) {
-    return response;
-  }
+function getSite(tab) {
+  if (!tab?.url || !/^https?:\/\//.test(tab.url)) return null;
+  const url = new URL(tab.url);
+  if (url.hostname === 'chromewebstore.google.com' ||
+      (url.hostname === 'chrome.google.com' && url.pathname.startsWith('/webstore'))) return null;
+  return { tabId: tab.id, origin: url.origin, host: url.host };
+}
 
+// This runs in the top frame. Only return bounded, display-only data to the popup.
+function readActivity(origin) {
+  if (location.origin !== origin) return null;
+  const stats = window.__antiDisableDevtool?.getStats?.();
+  if (!stats || !Number.isSafeInteger(stats.blockedCalls) || stats.blockedCalls < 0 ||
+      !Number.isSafeInteger(stats.releasedEvents) || stats.releasedEvents < 0) return null;
   return {
-    enabled: false,
-    strategy: 'unlockAll',
+    blockedCalls: stats.blockedCalls,
+    releasedEvents: stats.releasedEvents,
+    version: typeof stats.version === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(stats.version)
+      ? stats.version : null,
   };
 }
 
-function getActiveTab() {
-  return new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      resolve(tabs[0]);
-    });
+const states = {
+  on: ['保护已开启', '切换保护会自动刷新当前页面'],
+  off: ['保护已关闭', '切换保护会自动刷新当前页面'],
+  stale: ['等待刷新', '设置已保存，刷新后在本页生效。'],
+  loading: ['正在刷新', '刷新完成后生效'],
+  unsupported: ['此页不可用', '请在普通 HTTP 或 HTTPS 网页上使用。'],
+  error: ['无法读取页面', '请检查站点权限，或重新打开弹窗。'],
+};
+
+function render(state, enabled, stats, error) {
+  const [title, notice] = states[state];
+  document.body.dataset.state = state;
+  $('status').textContent = error ?? title;
+  $('notice').textContent = notice;
+  toggle.checked = enabled;
+  toggle.disabled = !['on', 'off', 'stale'].includes(state);
+  refresh.disabled = state === 'unsupported';
+  reload.hidden = state !== 'stale';
+  reload.disabled = false;
+  $('detected').textContent = stats?.version ? 'disable-devtool ' + stats.version : '';
+  $('blocked').textContent = stats?.blockedCalls ?? '—';
+  $('released').textContent = stats?.releasedEvents ?? '—';
+}
+
+async function inspect(site) {
+  const [frame] = await chrome.scripting.executeScript({
+    target: { tabId: site.tabId, frameIds: [0] },
+    world: 'MAIN',
+    func: readActivity,
+    args: [site.origin],
   });
+  return frame?.result;
 }
 
-async function getActiveTabId() {
-  const tab = await getActiveTab();
-  return tab?.id;
-}
+function bindSite(site) {
+  $('host').textContent = site.host;
+  $('host').title = site.origin;
+  let enabled = false;
+  let revision = 0;
 
-async function sendMessage(message) {
-  const tabId = await getActiveTabId();
-  console.log('发送消息:', tabId, message);
-  const response = await chrome.tabs.sendMessage(tabId, message);
-  console.log('收到回复:', response);
-  return response;
-}
-
-// 保存配置到网站的 localStorage
-async function saveConfigToSite(config) {
-  return await sendMessage({
-    target: 'page',
-    action: 'saveConfig',
-    payload: config
-  });
-}
-
-// 更新状态显示
-function updateStatusDisplay(enabled) {
-  const toggleCheckbox = document.getElementById('enable-protection');
-  toggleCheckbox.checked = !!enabled;
-}
-
-// 初始化
-document.addEventListener('DOMContentLoaded', async () => {
-  // 显示当前网站
-  const subtitle = document.querySelector('.subtitle');
-  if (!subtitle) {
-    console.error('未找到 subtitle 元素');
-    return;
-  }
-
-  const toggleCheckbox = document.getElementById('enable-protection');
-  if (!toggleCheckbox) {
-    console.error('未找到 toggleCheckbox 元素');
-    return;
-  }
-
-  const currentUrl = await getCurrentUrl();
-  if (!isHttpUrl(currentUrl)) {
-    subtitle.textContent = `不支持当前页面：${currentUrl}`;
-    // 禁用开关和策略选择
-    if (toggleCheckbox) {
-      toggleCheckbox.disabled = true;
-    }
-    document.querySelectorAll('input[name="strategy"]').forEach(radio => {
-      radio.disabled = true;
-    });
-    return
-  }
-
-  // 在标题下方显示当前网站
-  subtitle.innerHTML = `当前网站：<strong>${currentUrl}</strong>`;
-
-  try {
-    const config = await getCurrentConfig();
-
-    // 设置初始状态 - 确保元素存在
-
-    if (toggleCheckbox) {
-      // 先设置开关状态，再更新显示
-      toggleCheckbox.checked = config.enabled;
-    }
-    updateStatusDisplay(config.enabled);
-
-  } catch (e) {
-    console.error('Error during initialization:', e);
-    // 在发生错误时显示错误状态
-    const subtitle = document.querySelector('.subtitle');
-    if (subtitle) {
-      subtitle.textContent = `初始化错误：${e.message}。请刷新页面`;
-    }
-  }
-
-  toggleCheckbox.addEventListener('change', async (e) => {
-    const enabled = e.target.checked;
-
+  // A fast reload can complete before tabs.reload resolves. Only the latest
+  // request may update the popup, including when navigation interrupts a read.
+  async function run(action, next) {
+    const request = ++revision;
+    toggle.disabled = refresh.disabled = reload.disabled = true;
     try {
-      const config = await getCurrentConfig();
-
-      // 保存配置到网站的 localStorage
-      const siteConfig = {
-        enabled: enabled,
-        strategy: 'unlockAll',
-      };
-
-      const configSaved = await saveConfigToSite(siteConfig);
-      if (!configSaved) {
-        console.error('Failed to save config to site');
+      const result = await chrome.runtime.sendMessage({
+        tabId: site.tabId, origin: site.origin, action, enabled: next,
+      });
+      if (request !== revision) return;
+      if (!result) throw new Error('Site settings unavailable');
+      enabled = result.enabled;
+      if (action !== 'get') {
+        render(result.reloading ? 'loading' : 'stale', enabled);
+        return;
       }
-
-      // 更新显示
-      updateStatusDisplay(enabled);
-
-      // 刷新当前标签页以应用变化
-      if (chrome.tabs) {
-        const tabId = await getActiveTabId();
-        chrome.tabs.reload(tabId);
+      const stats = await inspect(site);
+      if (request !== revision) return;
+      const state = Boolean(stats) !== enabled ? 'stale' : enabled ? 'on' : 'off';
+      render(state, enabled, stats);
+    } catch {
+      if (request === revision) {
+        render('error', enabled, null, action === 'get' ? undefined : '未能应用设置');
       }
-    } catch (e) {
-      console.error('Error handling toggle change:', e);
-      // 恢复开关状态
-      e.target.checked = !enabled;
     }
+  }
+
+  toggle.addEventListener('change', () => run('set', toggle.checked));
+  reload.addEventListener('click', () => run('reload'));
+  refresh.addEventListener('click', () => run('get'));
+  chrome.tabs.onUpdated.addListener((tabId, info) => {
+    if (site.tabId === tabId && info.status === 'complete') run('get');
   });
+  run('get');
+}
 
-});
+async function init() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const site = getSite(tab);
+  if (site) bindSite(site);
+  else render('unsupported', false);
+}
 
-// 点击链接时打开新标签
-document.querySelector('a[target="_blank"]').addEventListener('click', (e) => {
-  e.preventDefault();
-  chrome.tabs.create({ url: e.target.href });
-});
+init().catch(() => render('error', false, null, '无法读取标签页'));

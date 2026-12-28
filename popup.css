@@ -1,0 +1,122 @@
+:root {
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172731;
+  background: #f6f8fa;
+  --muted: #62717f;
+  --line: #dfe5ea;
+  --accent: #a2bbd5;
+}
+body { width: 368px; margin: 0; font: inherit; }
+body[data-state="on"] { --accent: #57efbe; }
+body:is([data-state="error"], [data-state="stale"]) { --accent: #ffcb7e; }
+header, footer, .heading, .site, label, dt, summary, details div, a {
+  display: flex;
+  align-items: center;
+}
+header { padding: 16px 18px; gap: 10px; }
+h1, h2, dd, dl { margin: 0; }
+h1 { font-size: 16px; letter-spacing: -.4px; font-weight: 680; }
+#version {
+  margin-left: auto;
+  color: var(--muted);
+  background: #e9eef3;
+  font: 11px/20px ui-monospace, monospace;
+  border-radius: 6px;
+  padding: 0 7px;
+}
+main { padding: 0 16px; }
+svg:not(.art) {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  flex: none;
+}
+.hero {
+  background: radial-gradient(ellipse 56% 90% at 76% 43%, color-mix(in srgb, var(--accent) 17%, transparent), transparent), #101f2c;
+  color: white;
+  padding: 21px 20px;
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 4px 9px #13253112;
+}
+.art {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 100%;
+  color: var(--accent);
+  mask-image: linear-gradient(90deg, transparent, black 28%);
+  pointer-events: none;
+}
+.check, [data-state="on"] .minus { display: none; }
+[data-state="on"] .check { display: block; }
+.site { gap: 6px; color: #d3dee5; max-width: 177px; font-size: 13px; }
+#host { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#status { font-size: 25px; letter-spacing: .4px; line-height: 36px; margin: 8px 0 18px; }
+label { gap: 10px; cursor: pointer; width: fit-content; color: #dce5ed; }
+input {
+  appearance: none;
+  width: 45px;
+  height: 25px;
+  margin: 0;
+  padding: 3px;
+  background: #536878;
+  border-radius: 16px;
+  cursor: inherit;
+}
+input::before {
+  content: "";
+  display: block;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+}
+input:checked { background: #57efbe; }
+input:checked::before { transform: translateX(20px); background: #10242c; }
+label:has(:disabled), button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #418dff; outline-offset: 3px; }
+.heading { margin: 14px 0 8px 2px; gap: 9px; }
+.heading h2 { font-size: 14px; }
+#detected { font: 11px ui-monospace, monospace; color: #117557; }
+button, summary { cursor: pointer; }
+button {
+  background: none;
+  font: inherit;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+}
+#refresh { margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; }
+#refresh:enabled:hover { background: #e5ebef; }
+dl, details { background: white; border: 1px solid var(--line); border-radius: 13px; }
+dl { display: grid; grid-template-columns: 1fr 1fr; padding: 14px 0; }
+dl div { padding: 0 17px; min-width: 0; }
+dl div + div { border-left: 1px solid var(--line); }
+dt { color: var(--muted); gap: 6px; font-size: 12px; }
+dt svg { color: #16816c; }
+dd { font: 600 24px/1.2 ui-monospace, monospace; margin-top: 7px; overflow: hidden; text-overflow: ellipsis; }
+details { margin-top: 10px; padding: 0 15px; }
+summary { justify-content: space-between; height: 43px; font-weight: 550; }
+summary::-webkit-details-marker { display: none; }
+summary svg { color: var(--muted); }
+details[open] svg { transform: rotate(180deg); }
+details div { height: 29px; color: var(--muted); gap: 4px; font-size: 12px; }
+details div:last-child { padding-bottom: 10px; }
+kbd { font-family: inherit; line-height: 20px; padding: 0 5px; border-radius: 5px; background: #f6f8fa; border: 1px solid var(--line); color: #314352; }
+kbd:first-child { margin-left: auto; }
+footer { gap: 6px; font-size: 12px; padding: 15px 18px 17px; color: var(--muted); }
+#reload { white-space: nowrap; color: #007454; font-weight: 600; }
+a { margin-left: auto; text-decoration: none; color: inherit; gap: 2px; }
+a svg:not(.art) { width: 13px; height: 13px; }
+a:hover, #reload:hover { text-decoration: underline; }
+@media (prefers-reduced-motion: no-preference) {
+  input::before, summary svg { transition: transform .15s; }
+  .art, input { transition: color .2s, background-color .2s; }
+}

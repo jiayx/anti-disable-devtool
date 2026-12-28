@@ -1,30 +1,12 @@
 {
   "manifest_version": 3,
+  "minimum_chrome_version": "119",
   "name": "Anti Disable DevTool",
-  "version": "1.1.0",
-  "description": "反制 disable-devtool，允许自由使用浏览器开发者工具",
-  "permissions": [
-    "tabs",
-    "activeTab"
-  ],
-  "host_permissions": [
-    "<all_urls>"
-  ],
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "run_at": "document_start",
-      "all_frames": true
-    },
-    {
-      "matches": ["<all_urls>"],
-      "js": ["injector.js"],
-      "run_at": "document_start",
-      "all_frames": true,
-      "world": "MAIN"
-    }
-  ],
+  "version": "2.0.0",
+  "description": "按站点阻止 disable-devtool 启动，保留开发者工具快捷键和网页原有交互。",
+  "permissions": ["scripting", "storage"],
+  "background": { "service_worker": "background.js" },
+  "host_permissions": ["http://*/*", "https://*/*"],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {

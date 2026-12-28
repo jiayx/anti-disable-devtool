@@ -1,0 +1,13 @@
+{
+  "name": "anti-disable-devtool",
+  "private": true,
+  "packageManager": "pnpm@12.3.4",
+  "scripts": {
+    "build": "mkdir -p dist && zip -q -FS dist/anti-disable-devtool.zip manifest.json background.js injector.js popup.html popup.css popup.js icons/icon*.png icons/icon.svg",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "disable-devtool": "0.3.9",
+    "playwright": "1.62.1"
+  }
+}
